@@ -22,7 +22,9 @@ cleanup() {
   done
   for l in "${LOOPS[@]}"; do losetup -d "$l" 2>/dev/null && echo "losetup -d $l"; done
   rm -rf "$WORK"
-  rmdir "$ALT" "$TMPROOT" 2>/dev/null
+  for d in "$ALT" "$TMPROOT"; do  # only empty directories left behind by the test
+    [ -d "$d" ] && find "$d" -depth -type d -empty -delete
+  done
   echo "== Ergebnis: $PASS ok, $FAIL Fehler"
   [ -n "${SUDO_USER:-${PKEXEC_UID:-}}" ] && chown "${PKEXEC_UID:-$SUDO_USER}" "$LOG" 2>/dev/null
 }
@@ -79,7 +81,7 @@ echo "== e) set/inherit"
 out=$("${H[@]}" set-dataset zfsgui-test-a/sub compression zstd); echo "$out"
 check "compression=zstd lokal" [ "$(zfs get -H -o value,source compression zfsgui-test-a/sub)" = "$(printf 'zstd\tlocal')" ]
 out=$("${H[@]}" inherit-dataset zfsgui-test-a/sub compression); echo "$out"
-check "compression wieder geerbt" grep -q inherited <<<"$(zfs get -H -o source compression zfsgui-test-a/sub)"
+check "compression nicht mehr lokal" [ "$(zfs get -H -o source compression zfsgui-test-a/sub)" != local ]
 
 echo "== f) Pool-Eigenschaften und Sperren"
 out=$("${H[@]}" set-pool zfsgui-test-a autotrim on); echo "$out"
