@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ZFS-Verwaltung
+Name[en]=ZFS Manager
+Comment=ZFS-Pools anzeigen und verwalten
+Comment[en]=View and manage ZFS pools
+Exec=zfs-gui
+Icon=drive-harddisk
+Terminal=false
+Categories=System;Settings;
+Keywords=zfs;zpool;pool;snapshot;
