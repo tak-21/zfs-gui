@@ -176,17 +176,44 @@ class MainWindow(Gtk.ApplicationWindow):
         except GLib.Error:
             self.set_default_size(1400, 900)
 
-    def _save_size(self, *_):
+    def _load_keyfile(self) -> GLib.KeyFile:
         kf = GLib.KeyFile()
-        w, h = self.get_size()
-        kf.set_integer("window", "width", w)
-        kf.set_integer("window", "height", h)
-        kf.set_boolean("window", "maximized", self.is_maximized())
+        try:
+            kf.load_from_file(self._CONFIG, GLib.KeyFileFlags.KEEP_COMMENTS)
+        except GLib.Error:
+            pass
+        return kf
+
+    def _settings_get(self, key: str, default: str) -> str:
+        try:
+            return self._load_keyfile().get_string("settings", key)
+        except GLib.Error:
+            return default
+
+    def _write_keyfile(self, kf: GLib.KeyFile):
         try:
             os.makedirs(os.path.dirname(self._CONFIG), exist_ok=True)
             kf.save_to_file(self._CONFIG)
         except (GLib.Error, OSError):
             pass
+
+    def _on_name_mode_changed(self, combo):
+        kf = self._load_keyfile()
+        kf.set_string("settings", "device_names", combo.get_active_id())
+        self._write_keyfile(kf)
+        if name := self._selected_pool():
+            try:
+                self._show_status(name)
+            except ZfsError as exc:
+                self._error(exc)
+
+    def _save_size(self, *_):
+        kf = self._load_keyfile()
+        w, h = self.get_size()
+        kf.set_integer("window", "width", w)
+        kf.set_integer("window", "height", h)
+        kf.set_boolean("window", "maximized", self.is_maximized())
+        self._write_keyfile(kf)
         return False
 
     # ---------- pages ----------
@@ -194,6 +221,18 @@ class MainWindow(Gtk.ApplicationWindow):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.summary_grid = Gtk.Grid(column_spacing=16, row_spacing=4)
         box.pack_start(self.summary_grid, False, False, 0)
+
+        names_row = Gtk.Box(spacing=6)
+        names_row.pack_start(Gtk.Label(label="Gerätenamen:"), False, False, 0)
+        self.name_mode = Gtk.ComboBoxText()
+        for key, label in [("dev", "Kurzname (z. B. nvme0n1p1)"),
+                           ("by-id", "Name unter /dev/disk/by-id"),
+                           ("path", "Vollständiger Pfad")]:
+            self.name_mode.append(key, label)
+        self.name_mode.set_active_id(self._settings_get("device_names", "dev"))
+        self.name_mode.connect("changed", self._on_name_mode_changed)
+        names_row.pack_start(self.name_mode, False, False, 0)
+        box.pack_start(names_row, False, False, 0)
         self.status_label = Gtk.Label(wrap=True, xalign=0, selectable=True)
         box.pack_start(self.status_label, False, False, 0)
 
@@ -342,9 +381,11 @@ class MainWindow(Gtk.ApplicationWindow):
 
         self.vdev_store.clear()
 
+        mode = self.name_mode.get_active_id() or "dev"
+
         def add(parent, v):
             it = self.vdev_store.append(parent, [
-                v.label, v.state, str(v.read_errors), str(v.write_errors),
+                v.display_name(mode), v.state, str(v.read_errors), str(v.write_errors),
                 str(v.checksum_errors), STATE_ICONS.get(v.state, "dialog-question-symbolic")])
             for c in v.children:
                 add(it, c)

@@ -8,6 +8,7 @@ No function in this module changes anything on the system.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass, field
 from typing import Callable
@@ -89,9 +90,16 @@ class Vdev:
     vdev_class: str = "normal"
     children: list["Vdev"] = field(default_factory=list)
 
-    @property
-    def label(self) -> str:
-        # raidz parity is only visible in the name (e.g. raidz2-0)
+    def display_name(self, mode: str = "dev") -> str:
+        """Name for display. mode: "dev" (e.g. nvme0n1p2), "by-id" (ZFS name) or "path"."""
+        if not self.path:  # root, mirror, raidz ... (parity only visible in the name)
+            return self.name
+        if mode == "path":
+            return self.path
+        if mode == "dev":
+            real = os.path.realpath(self.path)
+            if real.startswith("/dev/"):
+                return real[len("/dev/"):]
         return self.name
 
 

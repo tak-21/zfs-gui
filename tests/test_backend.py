@@ -99,3 +99,18 @@ def test_human_bytes():
     assert human_bytes(1099511627776) == "1,0 TiB"
     assert human_bytes(512) == "512 B"
     assert human_bytes(None) == "–"
+
+
+def test_display_name_modes(tmp_path):
+    target = tmp_path / "nvme0n1p2"
+    target.touch()
+    link = tmp_path / "nvme-Force_MP510_X-part2"
+    link.symlink_to(target)
+    st = Zfs(runner).pool_status("tank")
+    disk = st.root.children[0].children[0]
+    disk.path, disk.name = str(link), "nvme-Force_MP510_X-part2"
+    assert disk.display_name("by-id") == "nvme-Force_MP510_X-part2"
+    assert disk.display_name("path") == str(link)
+    # outside /dev the ZFS name is kept
+    assert disk.display_name("dev") == "nvme-Force_MP510_X-part2"
+    assert st.root.children[0].display_name("dev") == "raidz2-0"
