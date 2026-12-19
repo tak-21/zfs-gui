@@ -9,8 +9,8 @@ COMMON_POOL_PROPS = {
     "size": "Größe",
     "allocated": "Belegt",
     "free": "Frei",
-    "capacity": "Füllstand (%)",
-    "fragmentation": "Fragmentierung (%)",
+    "capacity": "Füllstand",
+    "fragmentation": "Fragmentierung",
     "dedupratio": "Deduplizierungsfaktor",
     "altroot": "Alternativer Einhängepunkt (altroot)",
     "bootfs": "Boot-Dataset",
@@ -58,3 +58,13 @@ BYTE_PROPS = {
 }
 
 TIMESTAMP_PROPS = {"creation", "snapshots_changed"}
+
+PERCENT_PROPS = {"capacity", "fragmentation"}
+
+# Common raw values shown in German
+VALUE_LABELS = {
+    "on": "an", "off": "aus", "yes": "ja", "no": "nein",
+    "filesystem": "Dateisystem", "volume": "Volume", "snapshot": "Snapshot",
+    "available": "entsperrt", "unavailable": "gesperrt",
+    "none": "keine", "-": "–", "": "–",
+}

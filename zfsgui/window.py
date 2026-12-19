@@ -28,17 +28,29 @@ def fmt_time(ts: int | None) -> str:
     return datetime.datetime.fromtimestamp(ts).strftime("%d.%m.%Y %H:%M")
 
 
+def fmt_ratio(value: str) -> str:
+    return value.rstrip("x").replace(".", ",") + "x"
+
+
 def fmt_prop(p: Prop) -> str:
+    v = p.value
     if p.name in catalog.BYTE_PROPS:
-        n = to_int(p.value)
+        n = to_int(v)
         if n is not None:
-            return "keine" if n == 0 and p.name in {"quota", "reservation", "refquota",
-                                                    "refreservation"} else human_bytes(n)
+            if n == 0 and p.name in {"quota", "reservation", "refquota", "refreservation"}:
+                return "keine"
+            return human_bytes(n)
     if p.name in catalog.TIMESTAMP_PROPS:
-        return fmt_time(to_int(p.value))
+        return fmt_time(to_int(v))
+    if p.name in catalog.PERCENT_PROPS and to_int(v) is not None:
+        return f"{v} %"
+    if p.name == "ashift" and to_int(v):
+        return f"{human_bytes(2 ** int(v))} (ashift {v})"
     if p.name == "dedupratio" or p.name.endswith("compressratio"):
-        return f"{p.value}x" if not p.value.endswith("x") else p.value
-    return p.value
+        return fmt_ratio(v)
+    if p.name == "mountpoint" and v == "none":
+        return "keiner"
+    return catalog.VALUE_LABELS.get(v, v)
 
 
 class PropertyView(Gtk.Box):
@@ -53,10 +65,12 @@ class PropertyView(Gtk.Box):
         view = Gtk.TreeView(model=self.store)
         for i, title in enumerate(["Eigenschaft", "Wert", "Herkunft"]):
             r = Gtk.CellRendererText()
-            r.set_property("ellipsize", Pango.EllipsizeMode.END)
+            if i == 1:
+                r.set_property("ellipsize", Pango.EllipsizeMode.END)
             col = Gtk.TreeViewColumn(title, r, text=i)
             col.set_resizable(True)
             col.set_expand(i == 1)
+            col.set_sort_column_id(i)
             view.append_column(col)
         view.set_tooltip_column(3)
         scroller = Gtk.ScrolledWindow(vexpand=True)
@@ -180,9 +194,14 @@ class MainWindow(Gtk.ApplicationWindow):
         view = Gtk.TreeView(model=self.ds_store)
         for i, title in enumerate(["Name", "Typ", "Belegt", "Verfügbar", "Einhängepunkt",
                                    "Eingehängt", "Verschlüsselung"]):
-            col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=i)
+            r = Gtk.CellRendererText()
+            if i == 4:
+                r.set_property("ellipsize", Pango.EllipsizeMode.MIDDLE)
+            col = Gtk.TreeViewColumn(title, r, text=i)
             col.set_resizable(True)
+            col.set_expand(i == 4)
             view.append_column(col)
+        view.set_tooltip_column(7)
         view.get_selection().connect("changed", self._on_dataset_selected)
         top = Gtk.ScrolledWindow(vexpand=True)
         top.add(view)
@@ -198,10 +217,15 @@ class MainWindow(Gtk.ApplicationWindow):
         self.snap_store = Gtk.ListStore(str, str, str, str, str, int)
         view = Gtk.TreeView(model=self.snap_store)
         for i, title in enumerate(["Dataset", "Snapshot", "Erstellt", "Belegt", "Referenziert"]):
-            col = Gtk.TreeViewColumn(title, Gtk.CellRendererText(), text=i)
+            r = Gtk.CellRendererText()
+            if i == 0:
+                r.set_property("ellipsize", Pango.EllipsizeMode.START)
+            col = Gtk.TreeViewColumn(title, r, text=i)
+            col.set_expand(i == 0)
             col.set_resizable(True)
             col.set_sort_column_id(5 if i == 2 else i)
             view.append_column(col)
+        view.set_tooltip_column(0)
         scroller = Gtk.ScrolledWindow(vexpand=True)
         scroller.add(view)
         return scroller
@@ -305,18 +329,17 @@ class MainWindow(Gtk.ApplicationWindow):
         iters: dict[str, Gtk.TreeIter] = {}
         for ds in sorted(self.zfs.datasets(pool), key=lambda d: d.name):
             parent = iters.get(ds.name.rsplit("/", 1)[0]) if "/" in ds.name else None
-            enc = ds.val("encryption", "off")
-            if enc not in ("off", "-", ""):
-                key = {"available": "entsperrt", "unavailable": "gesperrt"}.get(
-                    ds.val("keystatus"), ds.val("keystatus"))
-                enc = f"{enc} ({key})"
+            if ds.val("encryption", "off") in ("off", "-", ""):
+                enc = "nein"
             else:
-                enc = "aus"
+                enc = {"available": "entsperrt", "unavailable": "gesperrt"}.get(
+                    ds.val("keystatus"), ds.val("keystatus"))
             kind = {"FILESYSTEM": "Dateisystem", "VOLUME": "Volume"}.get(ds.type, ds.type)
-            mounted = {"yes": "ja", "no": "nein"}.get(ds.val("mounted"), ds.val("mounted", "–"))
+            mounted = {"yes": "ja", "no": "nein"}.get(ds.val("mounted"), "–")
             iters[ds.name] = self.ds_store.append(parent, [
                 ds.name.rsplit("/", 1)[-1], kind, human_bytes(ds.num("used")),
-                human_bytes(ds.num("available")), ds.val("mountpoint", "–"),
+                human_bytes(ds.num("available")),
+                {"none": "keiner", "-": "–"}.get(ds.val("mountpoint"), ds.val("mountpoint", "–")),
                 mounted, enc, ds.name])
         self.ds_view.expand_all()
 
