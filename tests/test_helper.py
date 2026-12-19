@@ -40,6 +40,8 @@ def calls(monkeypatch):
 
     def fake_run(argv, stdin=None):
         seen.append((argv, stdin))
+        if argv[:2] == ["zpool", "list"]:
+            return "zroot\t4431\nssd-pool\t4705\n"
         if argv[1] == "list":
             return ("tank/secret\ton\t/mnt/s\tno\ttank/secret\n"
                     "tank/secret/sub\ton\t/mnt/s/sub\tno\ttank/secret\n"
@@ -62,7 +64,7 @@ def test_parse_import_listing():
 
 def test_import_options(calls):
     helper.op_import(["1234567890", "--altroot", "/mnt/backup", "--no-mount", "--readonly"])
-    assert calls[0][0] == ["zpool", "import", "-R", "/mnt/backup", "-N",
+    assert calls[-1][0] == ["zpool", "import", "-R", "/mnt/backup", "-N",
                            "-o", "readonly=on", "1234567890"]
 
 
@@ -106,3 +108,18 @@ def test_main_reports_errors_as_json(capsys):
     out = json.loads(capsys.readouterr().out)
     assert out["ok"] is False and "Unbekannte Operation" in out["error"]
     assert helper.main(["set-pool", "tank"]) == 1
+
+
+@pytest.mark.parametrize("pool", ["ssd-pool", "zroot", "4705"])
+def test_import_refuses_imported_pool(calls, pool):
+    with pytest.raises(helper.HelperError, match="bereits importiert"):
+        helper.op_import([pool, "--altroot", "/mnt/x"])
+    assert all(c[0][1] != "import" for c in calls)
+
+
+def test_scan_skips_imported(calls, monkeypatch):
+    class P:
+        stdout = IMPORT_TEXT.replace("id: 42", "id: 4705")
+    monkeypatch.setattr(helper.subprocess, "run", lambda *a, **k: P)
+    pools = helper.op_scan([])["pools"]
+    assert [p["name"] for p in pools] == ["backup"]

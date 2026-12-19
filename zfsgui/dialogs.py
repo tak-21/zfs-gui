@@ -85,6 +85,10 @@ class ImportDialog(Gtk.Dialog):
 
         self.store = Gtk.ListStore(str, str, str, str, str)  # name, state, id, status, config
         for p in pools:
+            if p.get("name_in_use"):
+                p["status"] = ("Ein importierter Pool heißt bereits so. Import nur unter "
+                               "anderem Namen möglich (noch nicht unterstützt). "
+                               + p.get("status", ""))
             self.store.append([p["name"], p["state"], p["id"],
                                p.get("status", "").strip(), p.get("config", "")])
         view = Gtk.TreeView(model=self.store)

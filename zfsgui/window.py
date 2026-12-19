@@ -154,7 +154,8 @@ class MainWindow(Gtk.ApplicationWindow):
         toolbar.insert(Gtk.SeparatorToolItem(), -1)
         imp = Gtk.ToolButton(icon_name="document-open-symbolic", label="Pool importieren…")
         imp.set_is_important(True)
-        imp.set_tooltip_text("Einen nicht eingebundenen Pool importieren")
+        imp.set_tooltip_text("Nach Pools suchen, die noch nicht importiert sind, "
+                             "und einen davon importieren")
         imp.connect("clicked", lambda *_: self.import_pool())
         toolbar.insert(imp, -1)
         self.unlock_button = Gtk.ToolButton(icon_name="changes-allow-symbolic",
@@ -359,6 +360,7 @@ class MainWindow(Gtk.ApplicationWindow):
 
     # ---------- data ----------
     def _error(self, exc: Exception):
+        self.infobar.set_message_type(Gtk.MessageType.ERROR)
         self.infobar_label.set_text(str(exc))
         self.infobar.set_no_show_all(False)
         self.infobar.show_all()
@@ -507,8 +509,21 @@ class MainWindow(Gtk.ApplicationWindow):
             dialogs.message(self, success_text)
         return True
 
+    def _info(self, text: str):
+        self.infobar.set_message_type(Gtk.MessageType.INFO if text else Gtk.MessageType.ERROR)
+        self.infobar_label.set_text(text)
+        self.infobar.set_no_show_all(False)
+        self.infobar.show_all()
+        if not text:
+            self.infobar.hide()
+
     def import_pool(self):
+        # Independent of the pool selected on the left: only searches, imports nothing.
+        self._info("Suche nach Pools, die noch nicht importiert sind. Dafür sind "
+                   "Administratorrechte nötig; dabei wird nichts importiert oder verändert.")
+
         def scanned(result):
+            self._info("")
             if not result.get("ok", True) and "pools" not in result:
                 self._after_action(result)
                 return

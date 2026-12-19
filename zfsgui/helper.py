@@ -100,11 +100,28 @@ def parse_import_listing(text: str) -> list[dict]:
     return pools
 
 
+def imported_pools() -> tuple[set[str], set[str]]:
+    """Names and GUIDs of the pools that are already imported."""
+    names, guids = set(), set()
+    for line in run([_bin(ZPOOL), "list", "-H", "-o", "name,guid"]).splitlines():
+        if "\t" in line:
+            name, guid = line.split("\t", 1)
+            names.add(name)
+            guids.add(guid)
+    return names, guids
+
+
 def op_scan(_args) -> dict:
+    """List pools that can be imported. Only reads: `zpool import` without a pool name."""
     proc = subprocess.run([_bin(ZPOOL), "import"], capture_output=True, text=True,
                           env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"})
     # "no pools available to import" goes to stderr with exit code 1
-    return {"pools": parse_import_listing(proc.stdout)}
+    names, guids = imported_pools()
+    pools = [p for p in parse_import_listing(proc.stdout)
+             if p["id"] not in guids]  # zpool never lists them, but be sure
+    for p in pools:
+        p["name_in_use"] = p["name"] in names
+    return {"pools": pools}
 
 
 def op_import(args) -> dict:
@@ -123,6 +140,9 @@ def op_import(args) -> dict:
             argv += ["-o", "readonly=on"]
         else:
             raise HelperError(f"Unbekannte Option: {opt}")
+    names, guids = imported_pools()
+    if pool in names or pool in guids:
+        raise HelperError(f"Der Pool {pool} ist bereits importiert.")
     run(argv + [pool])
     return {"ok": True}
 
