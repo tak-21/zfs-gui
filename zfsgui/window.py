@@ -11,7 +11,8 @@ from gi.repository import GLib, Gtk, Pango  # noqa: E402
 
 import os  # noqa: E402
 
-from . import catalog  # noqa: E402
+from . import catalog, dialogs  # noqa: E402
+from .privileged import run_helper  # noqa: E402
 from .backend import Prop, Zfs, ZfsError, human_bytes, to_int  # noqa: E402
 
 STATE_ICONS = {
@@ -28,6 +29,19 @@ def fmt_time(ts: int | None) -> str:
     if not ts:
         return "–"
     return datetime.datetime.fromtimestamp(ts).strftime("%d.%m.%Y %H:%M")
+
+
+def root_pool() -> str:
+    """Pool holding the running system ("/" mounted from ZFS), or ""."""
+    try:
+        with open("/proc/self/mounts") as f:
+            for line in f:
+                src, mnt, fstype = line.split()[:3]
+                if mnt == "/" and fstype == "zfs":
+                    return src.split("/")[0]
+    except OSError:
+        pass
+    return ""
 
 
 def fmt_ratio(value: str) -> str:
@@ -58,10 +72,12 @@ def fmt_prop(p: Prop) -> str:
 class PropertyView(Gtk.Box):
     """Property table with a switch between common and all properties."""
 
-    def __init__(self, common: dict[str, str]):
+    def __init__(self, common: dict[str, str], editable=None, on_edit=None):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.common = common
         self.props: dict[str, Prop] = {}
+        self.editable = editable or (lambda p: False)  # Prop -> bool
+        self.on_edit = on_edit  # callback(Prop, label)
 
         self.store = Gtk.ListStore(str, str, str, str)  # label, value, source, name
         view = Gtk.TreeView(model=self.store)
@@ -75,14 +91,33 @@ class PropertyView(Gtk.Box):
             col.set_sort_column_id(i)
             view.append_column(col)
         view.set_tooltip_column(3)
+        view.connect("row-activated", lambda *_: self._edit())
+        self.view = view
         scroller = Gtk.ScrolledWindow(vexpand=True)
         scroller.add(view)
 
         self.show_all_check = Gtk.CheckButton(label="Alle Eigenschaften anzeigen")
         self.show_all_check.connect("toggled", lambda *_: self._fill())
+        self.edit_button = Gtk.Button(label="Ändern…", sensitive=False)
+        self.edit_button.connect("clicked", lambda *_: self._edit())
+        view.get_selection().connect("changed", lambda *_: self.edit_button.set_sensitive(
+            bool(self.on_edit) and (p := self._selected()) is not None and self.editable(p)))
+        bottom = Gtk.Box(spacing=6)
+        bottom.pack_start(self.show_all_check, False, False, 0)
+        if on_edit:
+            bottom.pack_end(self.edit_button, False, False, 0)
 
         self.pack_start(scroller, True, True, 0)
-        self.pack_start(self.show_all_check, False, False, 0)
+        self.pack_start(bottom, False, False, 0)
+
+    def _selected(self) -> Prop | None:
+        model, it = self.view.get_selection().get_selected()
+        return self.props.get(model[it][3]) if it else None
+
+    def _edit(self):
+        p = self._selected()
+        if p and self.on_edit and self.editable(p):
+            self.on_edit(p, self.common.get(p.name, p.name))
 
     def set_props(self, props: dict[str, Prop]):
         self.props = props
@@ -116,6 +151,21 @@ class MainWindow(Gtk.ApplicationWindow):
         refresh.set_tooltip_text("Aktualisieren")
         refresh.connect("clicked", lambda *_: self.reload())
         toolbar.insert(refresh, -1)
+        toolbar.insert(Gtk.SeparatorToolItem(), -1)
+        imp = Gtk.ToolButton(icon_name="document-open-symbolic", label="Pool importieren…")
+        imp.set_is_important(True)
+        imp.set_tooltip_text("Einen nicht eingebundenen Pool importieren")
+        imp.connect("clicked", lambda *_: self.import_pool())
+        toolbar.insert(imp, -1)
+        self.unlock_button = Gtk.ToolButton(icon_name="changes-allow-symbolic",
+                                            label="Entsperren…")
+        self.unlock_button.set_is_important(True)
+        self.unlock_button.set_tooltip_text("Gesperrte verschlüsselte Datasets entsperren")
+        self.unlock_button.set_sensitive(False)
+        self.unlock_button.connect("clicked", lambda *_: self.unlock_pool())
+        toolbar.insert(self.unlock_button, -1)
+        self.root_pool = root_pool()
+        self._datasets: list = []
 
         # Pool list (left)
         self.pool_store = Gtk.ListStore(str, str, str)  # icon, name, subtitle
@@ -135,7 +185,10 @@ class MainWindow(Gtk.ApplicationWindow):
         # Details (right)
         self.notebook = Gtk.Notebook()
         self.overview = self._build_overview()
-        self.pool_props = PropertyView(catalog.COMMON_POOL_PROPS)
+        self.pool_props = PropertyView(
+            catalog.COMMON_POOL_PROPS,
+            editable=lambda p: p.name in catalog.POOL_EDITABLE,
+            on_edit=lambda p, label: self.edit_property(self._selected_pool(), p, label, True))
         self.datasets_page = self._build_datasets()
         self.snapshots_page = self._build_snapshots()
         for page, title in [(self.overview, "Status"), (self.pool_props, "Eigenschaften"),
@@ -275,7 +328,12 @@ class MainWindow(Gtk.ApplicationWindow):
         top = Gtk.ScrolledWindow(vexpand=True)
         top.add(view)
         self.ds_view = view
-        self.ds_props = PropertyView(catalog.COMMON_DATASET_PROPS)
+        self.ds_props = PropertyView(
+            catalog.COMMON_DATASET_PROPS,
+            editable=lambda p: p.name not in catalog.DATASET_READONLY
+            and (p.source_type != "NONE" or ":" in p.name),
+            on_edit=lambda p, label: self.edit_property(self._selected_dataset(), p, label,
+                                                         False))
         paned = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
         paned.pack1(top, True, False)
         paned.pack2(self.ds_props, True, False)
@@ -305,8 +363,8 @@ class MainWindow(Gtk.ApplicationWindow):
         self.infobar.set_no_show_all(False)
         self.infobar.show_all()
 
-    def reload(self):
-        selected = self._selected_pool()
+    def reload(self, select: str | None = None):
+        selected = select or self._selected_pool()
         self.pool_store.clear()
         try:
             pools = self.zfs.pools()
@@ -394,11 +452,17 @@ class MainWindow(Gtk.ApplicationWindow):
             add(None, st.root)
         self.vdev_view.expand_all()
 
+    def _selected_dataset(self) -> str | None:
+        model, it = self.ds_view.get_selection().get_selected()
+        return model[it][7] if it else None
+
     def _show_datasets(self, pool: str):
         self.ds_store.clear()
         self.ds_props.set_props({})
         iters: dict[str, Gtk.TreeIter] = {}
-        for ds in sorted(self.zfs.datasets(pool), key=lambda d: d.name):
+        self._datasets = self.zfs.datasets(pool)
+        self.unlock_button.set_sensitive(bool(self._locked_roots()))
+        for ds in sorted(self._datasets, key=lambda d: d.name):
             parent = iters.get(ds.name.rsplit("/", 1)[0]) if "/" in ds.name else None
             if ds.val("encryption", "off") in ("off", "-", ""):
                 enc = "nein"
@@ -430,3 +494,126 @@ class MainWindow(Gtk.ApplicationWindow):
             self.snap_store.append([s.parent_dataset, s.snapshot_name, fmt_time(created),
                                     human_bytes(s.num("used")),
                                     human_bytes(s.num("referenced")), created])
+
+    # ---------- actions ----------
+    def _after_action(self, result: dict, success_text: str = "", select: str | None = None):
+        if not result.get("ok"):
+            if not result.get("cancelled"):
+                dialogs.message(self, "Die Aktion ist fehlgeschlagen", result.get("error", ""),
+                                Gtk.MessageType.ERROR)
+            return False
+        self.reload(select)
+        if success_text:
+            dialogs.message(self, success_text)
+        return True
+
+    def import_pool(self):
+        def scanned(result):
+            if not result.get("ok", True) and "pools" not in result:
+                self._after_action(result)
+                return
+            pools = result.get("pools", [])
+            if not pools:
+                dialogs.message(self, "Keine importierbaren Pools gefunden",
+                                "Alle angeschlossenen Pools sind bereits importiert.")
+                return
+            dlg = dialogs.ImportDialog(self, pools)
+            args = None
+            while dlg.run() == Gtk.ResponseType.OK:
+                args = dlg.get_args()
+                if args:
+                    break
+            name = dlg.pool_name()
+            dlg.destroy()
+            if not args:
+                return
+
+            def imported(res):
+                if self._after_action(res, select=name) and self._locked_roots():
+                    if dialogs.confirm(self, f"Pool „{name}“ wurde importiert",
+                                       "Er enthält gesperrte verschlüsselte Datasets. "
+                                       "Jetzt entsperren?", "Entsperren"):
+                        self.unlock_pool()
+
+            run_helper(args, imported)
+
+        run_helper(["scan"], scanned)
+
+    def _locked_roots(self) -> list:
+        """Encryption roots of the selected pool whose key is not loaded."""
+        return [d for d in self._datasets
+                if d.val("keystatus") == "unavailable" and d.val("encryptionroot") == d.name]
+
+    def unlock_pool(self):
+        roots = self._locked_roots()
+        pool = self._selected_pool()
+        unlocked: list[str] = []
+
+        def next_root():
+            if not roots:
+                self.reload(pool)
+                if unlocked:
+                    dialogs.message(self, "Entsperrt", "\n".join(unlocked))
+                return
+            ds = roots.pop(0)
+            stdin = None
+            if ds.val("keylocation") in ("prompt", ""):
+                stdin = dialogs.ask_passphrase(self, ds.name)
+                if stdin is None:
+                    return next_root()
+
+            def done(res):
+                if res.get("ok"):
+                    mounted = res.get("mounted", [])
+                    line = f"{ds.name}: entsperrt"
+                    if mounted:
+                        line += f", eingehängt: {', '.join(mounted)}"
+                    for err in res.get("mount_errors", []):
+                        line += f"\nFehler beim Einhängen: {err}"
+                    unlocked.append(line)
+                elif not res.get("cancelled"):
+                    dialogs.message(self, f"„{ds.name}“ konnte nicht entsperrt werden",
+                                    res.get("error", ""), Gtk.MessageType.ERROR)
+                    roots.insert(0, ds)  # let the user retry the passphrase
+                    if not dialogs.confirm(self, "Erneut versuchen?", "", "Erneut versuchen"):
+                        roots.pop(0)
+                else:
+                    roots.clear()
+                next_root()
+
+            run_helper(["load-key", ds.name], done, stdin=stdin)
+
+        next_root()
+
+    def edit_property(self, target: str | None, prop: Prop, label: str, is_pool: bool):
+        if not target:
+            return
+        dlg = dialogs.EditPropertyDialog(self, target, prop, label, can_inherit=not is_pool)
+        choice = dlg.ask()
+        if not choice:
+            return
+        action, value = choice
+        pool = target.split("/")[0]
+        what = (f"<b>{GLib.markup_escape_text(label)}</b> von "
+                f"<b>{GLib.markup_escape_text(target)}</b>")
+        if action == "set":
+            text = (f"{what} wird von „{GLib.markup_escape_text(prop.value)}“ auf "
+                    f"„{GLib.markup_escape_text(value)}“ geändert.")
+            cmd = (f"zpool set {prop.name}={value} {target}" if is_pool
+                   else f"zfs set {prop.name}={value} {target}")
+        else:
+            text = f"{what} wird auf den geerbten oder Standardwert zurückgesetzt."
+            cmd = f"zfs inherit {prop.name} {target}"
+        text += f"\n\n<tt>{GLib.markup_escape_text(cmd)}</tt>"
+        danger = None
+        if pool == self.root_pool and prop.name in catalog.ROOT_POOL_DANGEROUS:
+            text += ("\n\n<b>Achtung:</b> Dieser Pool enthält das laufende System. Eine "
+                     "falsche Einstellung kann dazu führen, dass der Rechner nicht mehr startet.")
+            danger = "Ich habe verstanden und möchte die Änderung trotzdem"
+        if not dialogs.confirm(self, "Eigenschaft ändern?", text, "Ändern", danger):
+            return
+        if action == "set":
+            args = ["set-pool" if is_pool else "set-dataset", target, prop.name, value]
+        else:
+            args = ["inherit-dataset", target, prop.name]
+        run_helper(args, lambda res: self._after_action(res, select=pool))

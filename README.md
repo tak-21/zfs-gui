@@ -14,9 +14,20 @@ Version 0.1 zeigt nur an und verändert nichts:
 - Datasets und Volumes als Baum, mit Verschlüsselungs- und Schlüsselstatus und Eigenschaften
 - Snapshots
 
-Geplant: Pools importieren (mit wählbarem Einhängeort), verschlüsselte Pools
-entsperren, Eigenschaften ändern. Aktionen mit Root-Rechten laufen dann über
-die normale Passwortabfrage des Systems (polkit).
+Aktionen (ab 0.2):
+
+- **Pool importieren…**: sucht nicht eingebundene Pools; Einhängeort (altroot)
+  wählbar, Standard `/mnt/<pool>`; optional ohne Einhängen oder nur lesend
+- **Entsperren…**: fragt die Passphrase für gesperrte verschlüsselte Datasets ab
+  und hängt sie danach ein
+- **Eigenschaften ändern**: Doppelklick oder „Ändern…“; jede Änderung zeigt vorher
+  den genauen Befehl. Riskante Änderungen am Pool des laufenden Systems brauchen
+  eine zusätzliche Bestätigung.
+
+Aktionen mit Root-Rechten laufen über die normale Passwortabfrage des Systems
+(polkit/pkexec) und einen kleinen Helfer (`zfsgui/helper.py`), der nur eine feste
+Liste von Befehlen mit geprüften Argumenten ausführt. Exportieren, Löschen oder
+Zerstören kann die App bewusst nicht.
 
 ## Voraussetzungen
 

@@ -197,7 +197,7 @@ class Zfs:
     def datasets(self, pool: str, types: str = "filesystem,volume") -> list[Dataset]:
         data = self._json(["zfs", "list", "-j", "-p", "-r", "-t", types,
                            "-o", "name,used,available,referenced,mountpoint,"
-                           "mounted,encryption,keystatus", pool])
+                           "mounted,encryption,keystatus,encryptionroot,keylocation", pool])
         return [Dataset(d["name"], d.get("type", "?"), d.get("pool", pool),
                         _props(d.get("properties")),
                         d.get("dataset", ""), d.get("snapshot_name", ""))
