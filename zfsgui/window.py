@@ -7,7 +7,9 @@ import datetime
 import gi
 
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gtk, Pango  # noqa: E402
+from gi.repository import GLib, Gtk, Pango  # noqa: E402
+
+import os  # noqa: E402
 
 from . import catalog  # noqa: E402
 from .backend import Prop, Zfs, ZfsError, human_bytes, to_int  # noqa: E402
@@ -103,7 +105,8 @@ class MainWindow(Gtk.ApplicationWindow):
     def __init__(self, app: Gtk.Application, zfs: Zfs):
         super().__init__(application=app, title="ZFS-Verwaltung")
         self.zfs = zfs
-        self.set_default_size(1000, 650)
+        self._restore_size()
+        self.connect("delete-event", self._save_size)
         self.set_icon_name("drive-harddisk")
 
         # Toolbar
@@ -158,6 +161,33 @@ class MainWindow(Gtk.ApplicationWindow):
         self.add(box)
         self.show_all()
         self.reload()
+
+    # ---------- window size ----------
+    _CONFIG = os.path.join(GLib.get_user_config_dir(), "zfs-gui", "window.ini")
+
+    def _restore_size(self):
+        kf = GLib.KeyFile()
+        try:
+            kf.load_from_file(self._CONFIG, GLib.KeyFileFlags.NONE)
+            self.set_default_size(kf.get_integer("window", "width"),
+                                  kf.get_integer("window", "height"))
+            if kf.get_boolean("window", "maximized"):
+                self.maximize()
+        except GLib.Error:
+            self.set_default_size(1400, 900)
+
+    def _save_size(self, *_):
+        kf = GLib.KeyFile()
+        w, h = self.get_size()
+        kf.set_integer("window", "width", w)
+        kf.set_integer("window", "height", h)
+        kf.set_boolean("window", "maximized", self.is_maximized())
+        try:
+            os.makedirs(os.path.dirname(self._CONFIG), exist_ok=True)
+            kf.save_to_file(self._CONFIG)
+        except (GLib.Error, OSError):
+            pass
+        return False
 
     # ---------- pages ----------
     def _build_overview(self) -> Gtk.Box:
